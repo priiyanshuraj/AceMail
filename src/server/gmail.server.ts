@@ -218,6 +218,7 @@ async function syncMailboxBounces(key: string, userId: string) {
   const msgs = list.messages ?? [];
   if (!msgs.length) return 0;
   let count = 0;
+  const pausedCheck = new Set<string>();
   for (const m of msgs) {
     const detail = await gmailCall(key, `/gmail/v1/users/me/messages/${m.id}?format=full`);
     const hdrs: Hdr[] = detail.payload?.headers ?? [];
@@ -267,9 +268,23 @@ async function syncMailboxBounces(key: string, userId: string) {
           .eq("campaign_id", t.campaign_id)
           .eq("contact_id", t.contact_id)
           .eq("status", "queued");
+        pausedCheck.add(t.campaign_id);
+      }
+      // Never email a bounced/blocked address again (any campaign).
+      const to = ((t.contacts as unknown as { email: string } | null)?.email ?? t.direct_to ?? "").toLowerCase();
+      if (to) {
+        const { data: ex } = await db.from("suppressions").select("id").eq("user_id", userId).eq("email", to).maybeSingle();
+        if (!ex) await db.from("suppressions").insert({ user_id: userId, email: to, reason: /block|blacklist|spam|policy/i.test(reason) ? "blocked" : "bounced" });
       }
       count++;
     }
+  }
+  // Auto-pause campaigns whose bounces reached their limit.
+  for (const cid of pausedCheck) {
+    const { data: camp } = await db.from("campaigns").select("status, bounce_limit").eq("id", cid).single();
+    if (!camp || camp.status !== "running" || !camp.bounce_limit) continue;
+    const { count: bounced } = await db.from("email_logs").select("id", { count: "exact", head: true }).eq("campaign_id", cid).eq("status", "bounced");
+    if ((bounced ?? 0) >= camp.bounce_limit) await db.from("campaigns").update({ status: "paused" }).eq("id", cid);
   }
   return count;
 }

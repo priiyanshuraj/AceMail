@@ -1,11 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { queryOptions, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { useState } from "react";
-import { listOutbox } from "@/lib/mailbox.functions";
+import { listOutbox, deleteOutboxLogs } from "@/lib/mailbox.functions";
+import { Checkbox } from "@/components/ui/checkbox";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw, Trash2 } from "lucide-react";
 
 type Filter = "all" | "queued" | "sent" | "opened" | "replied" | "bounced" | "failed";
 
@@ -41,6 +43,20 @@ function OutboxPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const { data, isFetching } = useQuery({ ...outboxQuery(filter), placeholderData: keepPreviousData });
   const [refreshing, setRefreshing] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
+  const runDelete = async (input: { ids?: string[]; status?: "bounced" | "failed" }, label: string) => {
+    if (!window.confirm(`Delete ${label}? This removes them from the Outbox and all stats.`)) return;
+    setDeleting(true);
+    try {
+      const r = await deleteOutboxLogs({ data: input });
+      toast.success(`Deleted ${r.deleted} email${r.deleted === 1 ? "" : "s"}`);
+      setSel(new Set());
+      await queryClient.invalidateQueries({ queryKey: ["outbox"] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not delete");
+    } finally { setDeleting(false); }
+  };
 
   const rows = data?.rows ?? [];
   const count = (s: Filter) => data?.counts[s] ?? 0;
@@ -72,6 +88,25 @@ function OutboxPage() {
         ))}
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        {sel.size > 0 && (
+          <Button size="sm" variant="destructive" disabled={deleting} onClick={() => runDelete({ ids: [...sel] }, `${sel.size} selected email${sel.size === 1 ? "" : "s"}`)}>
+            <Trash2 className="mr-2 h-4 w-4" /> Delete selected ({sel.size})
+          </Button>
+        )}
+        {count("bounced") > 0 && (
+          <Button size="sm" variant="outline" disabled={deleting} onClick={() => runDelete({ status: "bounced" }, `all ${count("bounced")} bounced emails`)}>
+            <Trash2 className="mr-2 h-4 w-4" /> Delete all bounced
+          </Button>
+        )}
+        {count("failed") > 0 && (
+          <Button size="sm" variant="outline" disabled={deleting} onClick={() => runDelete({ status: "failed" }, `all ${count("failed")} failed emails`)}>
+            <Trash2 className="mr-2 h-4 w-4" /> Delete all failed
+          </Button>
+        )}
+        <p className="text-xs text-muted-foreground">Bounced or blocked addresses are added to Do-not-contact automatically, and a campaign pauses after 5 bounces.</p>
+      </div>
+
       <Card>
         <CardContent className="divide-y p-0">
           {count(filter) > rows.length && (
@@ -92,6 +127,12 @@ function OutboxPage() {
             const when = l.sent_at ?? l.scheduled_at;
             return (
               <div key={l.id} className="flex items-start gap-4 p-4 hover:bg-muted/40">
+                <Checkbox
+                  className="mt-1"
+                  aria-label="Select email"
+                  checked={sel.has(l.id)}
+                  onCheckedChange={() => setSel((p) => { const n = new Set(p); if (n.has(l.id)) n.delete(l.id); else n.add(l.id); return n; })}
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{name || contact?.email || l.direct_to || l.recipient_email || "Unknown contact"}</span>

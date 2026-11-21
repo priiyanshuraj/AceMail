@@ -382,3 +382,21 @@ export const listOutbox = createServerFn({ method: "GET" })
     }));
     return { rows, counts };
   });
+
+/** Delete Outbox emails: specific ids, or every email with a given status. */
+export const deleteOutboxLogs = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z.object({
+      ids: z.array(z.string().uuid()).max(1000).optional(),
+      status: z.enum(["bounced", "failed", "skipped"]).optional(),
+    }).refine((v) => v.ids?.length || v.status, "Nothing to delete").parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    let q = context.supabase.from("email_logs").delete({ count: "exact" }).eq("user_id", context.userId);
+    if (data.ids?.length) q = q.in("id", data.ids);
+    else q = q.eq("status", data.status!);
+    const { error, count } = await q;
+    if (error) throw new Error(error.message);
+    return { deleted: count ?? 0 };
+  });
