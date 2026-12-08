@@ -23,6 +23,7 @@ import { listCrmActivities, manageCrmActivities } from "./tools/crm-activities";
 import { listCrmOrganizations, manageCrmOrganizations } from "./tools/crm-organizations";
 import { listCrmProducts, manageCrmProducts, listCrmQuotes, manageCrmQuotes } from "./tools/crm-products-quotes";
 import { listCrmCallLogs, manageCrmCallLogs } from "./tools/crm-call-logs";
+import { listMailboxes, createCampaign, setCampaignStatus, deleteCampaign, listOpenedEmails, deleteOutboxEmails, manageBlockedDomains, deleteTemplate, deleteContactList } from "./tools/campaign-management";
 import { listCrmTasks, manageCrmTasks } from "./tools/crm-tasks";
 
 const projectRef = import.meta.env["VITE_SUPABASE_PROJECT_ID"] ?? "project-ref-unset";
@@ -30,9 +31,9 @@ const projectRef = import.meta.env["VITE_SUPABASE_PROJECT_ID"] ?? "project-ref-u
 export default defineMcp({
   name: "acemail",
   title: "Acemail",
-  version: "0.5.0",
+  version: "0.6.0",
   instructions:
-    "Comprehensive tools for AceMail cold email, LinkedIn outreach, and full CRM suite with Frappe CRM parity. Manage contact lists, contacts, email templates, outreach campaigns, stats, inbox replies, outbox logs, suppressions, LinkedIn sequences/tasks, CRM pipeline stages (add, rename, reorder, delete, migrate), CRM deals (create, update, move stages, value, won/lost reasons), inbound/outbound leads (create, track, convert to deals), phone call logs (inbound/outbound durations and summaries), CRM tasks and priorities, scheduled client activities (calls, meetings, lunches), company organizations, product catalogs, and itemized quotes/proposals.",
+    "Comprehensive tools for AceMail cold email, LinkedIn outreach, and full CRM suite with Frappe CRM parity. Manage mailboxes (view), contact lists, contacts, email templates, outreach campaigns (create, start, pause, stop, delete), opened emails, blocked domains, outbox cleanup, stats, inbox replies, outbox logs, suppressions, LinkedIn sequences/tasks, CRM pipeline stages (add, rename, reorder, delete, migrate), CRM deals (create, update, move stages, value, won/lost reasons), inbound/outbound leads (create, track, convert to deals), phone call logs (inbound/outbound durations and summaries), CRM tasks and priorities, scheduled client activities (calls, meetings, lunches), company organizations, product catalogs, and itemized quotes/proposals.",
   auth: auth.oauth.issuer({
     issuer: `https://${projectRef}.supabase.co/auth/v1`,
     acceptedAudiences: "authenticated",
@@ -41,6 +42,7 @@ export default defineMcp({
     listContactLists, listContacts, updateContactFields, createContactList, addContacts, deleteContacts,
     listTemplates, saveTemplate, listCampaigns, getCampaignStats, listInbox, listOutbox, manageSuppressions,
     getContactDetail, updateContactProfile,
+    listMailboxes, createCampaign, setCampaignStatus, deleteCampaign, listOpenedEmails, deleteOutboxEmails, manageBlockedDomains, deleteTemplate, deleteContactList,
     listLinkedinSequences, setLinkedinSequenceStatus, listLinkedinTasks, completeLinkedinTask, markLinkedinReplied, getLinkedinActivity,
     listCrmStages, manageCrmStages,
     listCrmDeals, manageCrmDeals,
