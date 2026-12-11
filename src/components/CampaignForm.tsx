@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Plus, Trash2, ArrowRight, ArrowLeft } from "lucide-react";
+import { campaignMailboxIds, toggleCampaignMailbox } from "@/lib/campaign-mailboxes";
 
 export type CampaignFormValues = {
   name: string;
@@ -85,6 +86,11 @@ export function CampaignForm({
   const [recipientTz, setRecipientTz] = useState(initial?.recipient_timezone ?? false);
   const [unsub, setUnsub] = useState(initial?.include_unsubscribe ?? false);
   const [saving, setSaving] = useState(false);
+  const selectedMailboxes = campaignMailboxIds(configId, rotation);
+  const setMailboxes = (ids: string[]) => {
+    setConfigId(ids[0] ?? "");
+    setRotation(ids.slice(1));
+  };
 
   const canNext =
     step === 0
@@ -156,43 +162,39 @@ export function CampaignForm({
                 <p className="text-xs text-destructive">Create a contact list first (Contacts page).</p>
               )}
             </div>
-            <div className="space-y-1">
-              <Label>Send from mailbox</Label>
-              <Select value={configId} onValueChange={setConfigId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Choose a configuration" />
-                </SelectTrigger>
-                <SelectContent>
-                  {data.configs.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name} — {c.from_email}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <fieldset className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <legend className="text-sm font-medium">Sending mailboxes</legend>
+                {data.configs.length > 1 && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setMailboxes(data.configs.map((c) => c.id))}>
+                    Select all mailboxes
+                  </Button>
+                )}
+              </div>
+              <div className="space-y-2">
+                {data.configs.map((c) => (
+                  <label key={c.id} className="flex min-w-0 items-center gap-3 rounded-md border p-3 text-sm">
+                    <Checkbox
+                      checked={selectedMailboxes.includes(c.id)}
+                      onCheckedChange={(checked) => setMailboxes(toggleCampaignMailbox(selectedMailboxes, c.id, checked === true))}
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-medium">{c.name}</span>
+                      <span className="block break-all text-muted-foreground">{c.from_email}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              {selectedMailboxes.length > 0 && (
+                <p className="text-sm text-muted-foreground">{selectedMailboxes.length} {selectedMailboxes.length === 1 ? "mailbox selected" : "mailboxes selected"}</p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                New recipients are shared across selected mailboxes. Follow-ups use the original sender. Each mailbox keeps its own sending limits and gap.
+              </p>
               {data.configs.length === 0 && (
                 <p className="text-xs text-destructive">Connect a Gmail mailbox first (Mailboxes page).</p>
               )}
-            </div>
-            {data.configs.length > 1 && configId && (
-              <div className="space-y-2 rounded-lg border p-3">
-                <Label>Mailbox rotation (optional)</Label>
-                <p className="text-xs text-muted-foreground">
-                  Also send from these mailboxes. New contacts are spread across them; each contact's follow-ups stay on the mailbox that emailed them first. Each mailbox keeps its own daily limit.
-                </p>
-                <div className="flex flex-col gap-2">
-                  {data.configs.filter((c) => c.id !== configId).map((c) => (
-                    <label key={c.id} className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={rotation.includes(c.id)}
-                        onCheckedChange={(v) => setRotation(v ? [...rotation, c.id] : rotation.filter((x) => x !== c.id))}
-                      />
-                      {c.name} — {c.from_email}
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
+            </fieldset>
           </CardContent>
         </Card>
       )}

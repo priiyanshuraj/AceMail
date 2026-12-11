@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { campaignMailboxIds, pickCampaignMailbox } from "@/lib/campaign-mailboxes";
 
 // Processes the pending email queue: sends due emails via each user's SMTP
 // config and enqueues follow-up steps. Called on a schedule with the project
@@ -94,7 +95,7 @@ async function processQueue() {
     warmup_increment: number; warmup_started_at: string | null; status: string; smtp_host: string; smtp_port: number;
     smtp_username: string; smtp_password: string; from_email: string; from_name: string; daily_limit: number; delay_seconds: number;
   };
-  type Box = { config: Config; remaining: number; key: string | null; transporter: ReturnType<typeof nodemailer.createTransport> | null };
+  type Box = { config: Config; remaining: number; lastSentAt: number; nextAvailableAt: number; key: string | null; transporter: ReturnType<typeof nodemailer.createTransport> | null };
   // Per-mailbox state shared across campaigns in this run (limits and gaps are per mailbox).
   const boxes = new Map<string, Box | null>();
   const getBox = async (configId: string): Promise<Box | null> => {
@@ -109,23 +110,19 @@ async function processQueue() {
           .eq("config_id", configId).not("sent_at", "is", null).gte("sent_at", since);
         return count ?? 0;
       };
-      let remaining = Math.max(0, Math.min(
+      const remaining = Math.max(0, Math.min(
         effectiveDailyLimit(config) - (await countSince(dayStart.toISOString())),
         config.hourly_limit - (await countSince(new Date(now.getTime() - 3600_000).toISOString())),
       ));
       const gap = Math.max(0, config.delay_seconds) * 1000;
-      if (remaining > 0 && gap > 0) {
-        const { data: lastSent } = await supabaseAdmin.from("email_logs").select("sent_at")
-          .eq("config_id", configId).not("sent_at", "is", null).order("sent_at", { ascending: false }).limit(1).maybeSingle();
-        const since = lastSent?.sent_at ? now.getTime() - new Date(lastSent.sent_at).getTime() : Infinity;
-        if (since < gap - 5000) remaining = 0;
-        else remaining = Math.min(remaining, gap >= 50_000 ? 1 : Math.max(1, Math.floor(50_000 / gap)));
-      }
+      const { data: lastSent } = await supabaseAdmin.from("email_logs").select("sent_at")
+        .eq("config_id", configId).not("sent_at", "is", null).order("sent_at", { ascending: false }).limit(1).maybeSingle();
+      const lastSentAt = lastSent?.sent_at ? new Date(lastSent.sent_at).getTime() : 0;
       const isGmail = config.provider === "gmail";
       const key = isGmail && remaining > 0 ? await getMailboxKey(config.id) : null;
       if (!isGmail || key) {
         box = {
-          config, remaining, key,
+          config, remaining, lastSentAt, nextAvailableAt: lastSentAt ? lastSentAt + gap : 0, key,
           transporter: isGmail ? null : nodemailer.createTransport({
             host: config.smtp_host, port: config.smtp_port, secure: config.smtp_port === 465,
             auth: { user: config.smtp_username, pass: config.smtp_password },
@@ -164,7 +161,7 @@ async function processQueue() {
       send_window_start: string | null; send_window_end: string | null; send_days: number[];
       config_id: string | null; rotation_config_ids: string[] | null; recipient_timezone: boolean; include_unsubscribe: boolean;
     };
-    const pool = [...new Set([campaign.config_id, ...(campaign.rotation_config_ids ?? [])].filter(Boolean) as string[])];
+    const pool = campaignMailboxIds(campaign.config_id, campaign.rotation_config_ids ?? []);
     if (!pool.length) continue;
     const campaignTz = campaign.timezone || "UTC";
     if (!campaign.recipient_timezone && !inWindow(campaign, campaignTz)) continue;
@@ -224,9 +221,12 @@ async function processQueue() {
       for (const t of data ?? []) variants.set(t.id, t);
     }
 
+    const poolBoxes: Box[] = [];
+    for (const id of pool) {
+      const box = await getBox(id);
+      if (box) poolBoxes.push(box);
+    }
     for (const log of sendable) {
-      const poolBoxes = (await Promise.all(pool.map(getBox))).filter((b): b is Box => !!b);
-      if (!poolBoxes.some((b) => b.remaining > 0)) break;
       const contact = log.contacts as unknown as {
         email: string; first_name: string; last_name: string; company: string; unsubscribed: boolean; custom_fields: Record<string, string> | null;
       } | null;
@@ -251,8 +251,8 @@ async function processQueue() {
       const prev = prior.get(log.contact_id!);
       let box: Box | null | undefined;
       if (prev?.config_id) box = await getBox(prev.config_id);
-      else box = poolBoxes.filter((b) => b.remaining > 0).sort((a, b) => b.remaining - a.remaining)[0];
-      if (!box || box.remaining <= 0) continue;
+      else box = pickCampaignMailbox(poolBoxes, Date.now());
+      if (!box || box.remaining <= 0 || box.nextAvailableAt > Date.now()) continue;
       const config = box.config;
 
       const custom = (contact.custom_fields ?? {}) as Record<string, string>;
@@ -291,12 +291,15 @@ async function processQueue() {
             attachments: prepared.attachments.map((file) => ({ filename: file.filename, content: file.base64, encoding: "base64", contentType: file.contentType, cid: file.cid })),
           });
         }
+        const sentAt = Date.now();
         await supabaseAdmin.from("email_logs").update({
-          status: "sent", sent_at: new Date().toISOString(), config_id: config.id, variant,
+          status: "sent", sent_at: new Date(sentAt).toISOString(), config_id: config.id, variant,
           gmail_message_id: gmailIds?.id ?? null, gmail_thread_id: gmailIds?.threadId ?? null,
         }).eq("id", log.id);
         sent++;
         box.remaining--;
+        box.lastSentAt = sentAt;
+        box.nextAvailableAt = sentAt + Math.max(0, config.delay_seconds) * 1000;
         if (!prev) prior.set(log.contact_id!, { config_id: config.id, thread: gmailIds?.threadId ?? null });
 
         const { data: nextStep } = await supabaseAdmin.from("campaign_steps").select("id, delay_days")
@@ -308,9 +311,6 @@ async function processQueue() {
             { user_id: log.user_id, campaign_id: campaignId, step_id: nextStep.id, contact_id: log.contact_id, status: "queued", scheduled_at: scheduled.toISOString() },
             { onConflict: "campaign_id,step_id,contact_id", ignoreDuplicates: true },
           );
-        }
-        if (config.delay_seconds > 0 && box.remaining > 0) {
-          await new Promise((r) => setTimeout(r, Math.min(config.delay_seconds, 50) * 1000));
         }
       } catch (err) {
         if (err instanceof ReconnectRequiredError) {

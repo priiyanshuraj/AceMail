@@ -12,6 +12,7 @@
 - [x] Add campaign performance totals and recipient-level opens, clicks and replies.
 - [x] Verify HTML/image/video preview in the browser, tracking pixel, nine tests and build results. Live campaign activity remains unverified because the signed-in account has no campaigns.
 # Free deliverability features
+- [x] Make campaign mailbox selection explicitly multi-select and allocate new recipients across selected senders without one mailbox's gap blocking the other; follow-ups retain their original sender.
 - [x] Spintax + spam checker
 - [x] Unsubscribe link + do-not-contact list
 - [x] A/B testing per step
